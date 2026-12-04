@@ -327,14 +327,17 @@ export async function schema(ctx: PluginContext, config: Record<string, unknown>
   const vctx = { resolve: resolveSchema };
 
   const targets = [...ctx.resources.values()].filter(r => !CONFORMANCE.has(r.resourceType) || r.resourceType === "StructureDefinition");
-  return perResource(ctx, "__vc_schema", targets, (r) => {
+  return perResource(ctx, "__vc_schema", targets, async (r) => {
     if (r.resourceType === "StructureDefinition") {
       try { translate(r.data as any); return []; }
       catch (e) { return [mkIssue(r, { severity: "error", code: "translate", message: `StructureDefinition does not translate: ${(e as Error).message}` }, "schema")]; }
     }
     const d = stripInternal(r.data as any);
     const schemas = ((d.meta?.profile as string[] | undefined) ?? []).map(stripVer).map(resolveSchema).filter(Boolean);
-    let res: any; try { res = fsValidate(vctx, schemas, d, { strict: false }); } catch { return []; }
+    // fhirschema's validate() is async. Invariants stay off here: the
+    // `fhirpathConstraints` check below reports them (from the snapshot), and
+    // running them in both places would report each violation twice.
+    let res: any; try { res = await fsValidate(vctx, schemas, d, { strict: false, fhirpath: false }); } catch { return []; }
     return (res?.issues ?? []).map((i: any) => mkIssue(r, {
       severity: (i.severity ?? "error"), code: String(i.code ?? "?"),
       path: Array.isArray(i.path) ? i.path.join(".") : String(i.path ?? ""),
